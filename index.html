@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SDGs不塑永續 -淨灘</title>
+  <style>
+    :root{
+      --sand:#f4d9a1;
+      --sea:#66c2ff;
+      --accent:#0b6b4f;
+      --header-height:72px;
+      font-family: 'Noto Sans TC', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;
+    }
+    html,body{height:100%;margin:0}
+    body{
+      background: linear-gradient(180deg,var(--sea) 0%, #a6e1ff 40%, var(--sand) 45%, #f0d8b0 100%);
+      overflow:hidden;
+    }
+    /* Header */
+    header{
+      position:fixed;top:0;left:0;right:0;height:var(--header-height);display:flex;align-items:center;justify-content:space-between;padding:10px 20px;box-sizing:border-box;
+      pointer-events:none; /* keep header clickable area minimal for controls */
+    }
+    .title{
+      pointer-events:auto;
+      font-weight:800;font-size:22px;color:#053; /* dark green */
+      letter-spacing:1px;
+    }
+    .scorebox{
+      pointer-events:auto;
+      text-align:right;color:#053;font-weight:700;
+      background: rgba(255,255,255,0.7);padding:8px 12px;border-radius:8px;backdrop-filter: blur(4px);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+    }
+    .scorebox .label{font-size:12px;font-weight:600;color:#055}
+    .scorebox .value{font-size:20px}
+
+    /* Game area */
+    #game{
+      position:fixed;top:var(--header-height);left:0;right:0;bottom:0;overflow:hidden;
+    }
+    /* Beach ground: lower half where trash must appear */
+    #beach{
+      position:absolute;left:0;right:0;bottom:0;height:60%; /* lower half-ish */
+      pointer-events:auto;
+    }
+    /* sand texture overlay for realism */
+    #beach::before{
+      content:'';position:absolute;left:0;right:0;top:0;bottom:0;background-image: radial-gradient(rgba(255,255,255,0.02) 1px, transparent 1px);background-size:10px 10px;opacity:0.6;pointer-events:none;
+    }
+
+    /* Trash items */
+    .trash{
+      position:absolute;transform-origin:center center;cursor:pointer;user-select:none;touch-action:none;
+      transition:transform .18s ease, opacity .25s ease;display:flex;align-items:center;justify-content:center;
+      font-size:28px; /* base */
+    }
+    .trash.small{font-size:20px}
+    .trash.medium{font-size:32px}
+    .trash.large{font-size:48px}
+
+    /* subtle shadow under each trash to make it sit on sand */
+    .trash::after{
+      content:'';position:absolute;left:50%;transform:translateX(-50%);bottom:-6px;width:40%;height:6px;border-radius:50%;background:rgba(0,0,0,0.12);filter:blur(3px);z-index:-1;
+    }
+
+    /* collected state */
+    .collected{opacity:0;transform:scale(.2) rotate(0deg);pointer-events:none}
+
+    /* HUD result overlay */
+    .overlay{
+      position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:linear-gradient(180deg, rgba(0,0,0,0.25), rgba(0,0,0,0.45));backdrop-filter: blur(4px);
+      z-index:9999;padding:20px;box-sizing:border-box;
+    }
+    .overlay .card{
+      background:linear-gradient(180deg,#fff,#f7fff9);padding:28px;border-radius:14px;box-shadow:0 14px 40px rgba(0,0,0,0.3);text-align:center;max-width:420px;width:100%
+    }
+    .overlay h2{margin:0 0 12px;font-size:28px;color:var(--accent)}
+    .overlay p{margin:0 0 18px;color:#333}
+    .btn{display:inline-block;padding:10px 18px;border-radius:10px;background:var(--accent);color:#fff;font-weight:700;text-decoration:none;cursor:pointer;border:none}
+    .btn.secondary{background:#fff;color:var(--accent);border:2px solid var(--accent);margin-left:10px}
+
+    /* responsive tweaks */
+    @media (max-width:600px){
+      .title{font-size:18px}
+      .scorebox .value{font-size:18px}
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">SDGs不塑永續 -淨灘</div>
+    <div class="scorebox" id="scorebox">
+      <div class="label">分數</div>
+      <div class="value" id="score">0</div>
+      <div style="font-size:12px;color:#045;margin-top:4px" id="count">已撿拾 0 / 50</div>
+    </div>
+  </header>
+
+  <main id="game">
+    <section id="beach" aria-label="沙灘區域（垃圾出現處）"></section>
+  </main>
+
+  <div class="overlay" id="overlay" role="dialog" aria-modal="true">
+    <div class="card">
+      <h2 id="overlayTitle">任務成功</h2>
+      <p id="overlayText">你已把海灘上的垃圾全部清除！恭喜！</p>
+      <div>
+        <button class="btn" id="nextBtn">前往下一關</button>
+        <button class="btn secondary" id="replayBtn">重新開始</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Game config
+    const TOTAL_TRASH = 50;
+    const beach = document.getElementById('beach');
+    const scoreEl = document.getElementById('score');
+    const countEl = document.getElementById('count');
+    const overlay = document.getElementById('overlay');
+    const nextBtn = document.getElementById('nextBtn');
+    const replayBtn = document.getElementById('replayBtn');
+
+    // garbage types: emoji used as simple icons. You can replace with images if desired.
+    const TRASH_TYPES = [
+      {name:'保特瓶', icon:'🥤'},
+      {name:'紙類', icon:'📄'},
+      {name:'餐盒', icon:'🍱'},
+      {name:'塑膠袋', icon:'🛍️'},
+      {name:'保麗龍', icon:'🧊'},
+      {name:'飲料杯', icon:'🥛'},
+      {name:'漂流垃圾', icon:'🪵'}
+    ];
+
+    // size tiers with associated points
+    const SIZE_TIERS = [
+      {cls:'small', points:5},
+      {cls:'medium', points:10},
+      {cls:'large', points:20}
+    ];
+
+    let score = 0;
+    let collected = 0;
+
+    function rand(min, max){ return Math.random()*(max-min)+min }
+
+    function spawnTrash(){
+      // clear existing
+      beach.innerHTML='';
+      score = 0; collected = 0; updateHUD();
+
+      const rect = beach.getBoundingClientRect();
+      // We'll spawn items with absolute positions inside #beach area.
+      for(let i=0;i<TOTAL_TRASH;i++){
+        const t = TRASH_TYPES[Math.floor(Math.random()*TRASH_TYPES.length)];
+        const s = SIZE_TIERS[Math.floor(Math.random()*SIZE_TIERS.length)];
+        const el = document.createElement('div');
+        el.className = 'trash ' + s.cls;
+        el.dataset.points = s.points;
+        el.dataset.name = t.name;
+        el.innerText = t.icon;
+
+        // random position: x anywhere across width, y within the beach height but allow some margin
+        const margin = 12; // px
+        const x = rand(margin, rect.width - margin);
+        const y = rand(rect.height*0.05, rect.height - rect.height*0.05);
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+
+        // random rotation
+        const rot = Math.floor(rand(-70,70));
+        // slight scale variance
+        const scale = (s.cls==='small')? rand(0.85,1.05) : (s.cls==='medium')? rand(0.95,1.12) : rand(1.05,1.25);
+        el.style.transform = `rotate(${rot}deg) scale(${scale})`;
+
+        // small random z-index so items overlap naturally
+        el.style.zIndex = Math.floor(rand(1,50));
+
+        // click handler
+        el.addEventListener('click', (ev)=>{
+          if(el.classList.contains('collected')) return;
+          collect(el);
+        });
+
+        // make it draggable on touch/desktop to add fun (not required). We'll allow slight wiggle on hover.
+        el.addEventListener('mouseenter', ()=>{ el.style.transform += ' translateY(-4px)'; });
+        el.addEventListener('mouseleave', ()=>{ /* reset to original transform - simpler to recompute */ el.style.transform = `rotate(${rot}deg) scale(${scale})`; });
+
+        beach.appendChild(el);
+      }
+    }
+
+    function collect(el){
+      const pts = Number(el.dataset.points)||1;
+      score += pts;
+      collected += 1;
+      updateHUD();
+      el.classList.add('collected');
+      // pop animation
+      el.style.transition = 'transform .35s ease, opacity .35s ease';
+      el.style.transform = 'scale(0.3) rotate(0deg)';
+      el.style.opacity = '0';
+
+      // optional floating + score popup
+      const rect = el.getBoundingClientRect();
+      const popup = document.createElement('div');
+      popup.style.position='fixed';popup.style.left = (rect.left+rect.width/2)+'px';popup.style.top=(rect.top)+'px';
+      popup.style.transform='translate(-50%,-10px)';popup.style.fontWeight='700';popup.style.pointerEvents='none';popup.innerText = '+'+pts;
+      document.body.appendChild(popup);
+      popup.animate([{opacity:1, transform:'translate(-50%,-10px) translateY(0)'},{opacity:0, transform:'translate(-50%,-50px)'}],{duration:900}).onfinish=()=>popup.remove();
+
+      if(collected>=TOTAL_TRASH){
+        setTimeout(()=>showOverlay(),420);
+      }
+    }
+
+    function updateHUD(){
+      scoreEl.innerText = score;
+      countEl.innerText = `已撿拾 ${collected} / ${TOTAL_TRASH}`;
+    }
+
+    function showOverlay(){
+      document.getElementById('overlayTitle').innerText = '任務成功';
+      document.getElementById('overlayText').innerText = `你已完成淨灘！總分 ${score} 分。`;
+      overlay.style.display = 'flex';
+    }
+
+    function hideOverlay(){ overlay.style.display='none'; }
+
+    nextBtn.addEventListener('click', ()=>{
+      // placeholder: for now show a friendly message and restart with new distribution
+      document.getElementById('overlayTitle').innerText = '準備下一關';
+      document.getElementById('overlayText').innerText = '下一關目前為隨機再生：海洋風浪更強，垃圾分布可能有所不同。';
+      // you could implement increased difficulty here: more items, moving debris, etc.
+      // We'll respawn new set with same quantity for demo.
+      hideOverlay();
+      spawnTrash();
+    });
+
+    replayBtn.addEventListener('click', ()=>{
+      hideOverlay();
+      spawnTrash();
+    });
+
+    // initialize on load and on resize (re-spawn so positions fit)
+    window.addEventListener('load', ()=>{ spawnTrash(); });
+    window.addEventListener('resize', ()=>{ spawnTrash(); });
+  </script>
+</body>
+</html>
